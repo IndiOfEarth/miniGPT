@@ -2,3 +2,7 @@
 data/*.txt
 checkpoints/
 docs/
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
