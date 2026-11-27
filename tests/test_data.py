@@ -33,6 +33,9 @@ def test_split_sizes_and_order():
     # Work out by hand what train, val and teset should be
     # Assert each one and assert train + val + test == text
     train, val, test = split_text("abcdefghij")
+    assert train == "abcdefgh"
+    assert val == "i"
+    assert test == "j"
     assert train + val + test == "abcdefghij"
 
 def test_get_batch_shapes():
