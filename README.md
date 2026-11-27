@@ -1,0 +1,3 @@
+# MiniGPT and Interactive Playground
+
+I'm building a small language model I can train, inspect and demonstrate. It connects to my interest in language models with hands-on deep learning. Each feature creates a reason to learn a specific concept. I'll implement the model in PyTorch, train it from random initial weights, then create an interactive playground showing next-character predictions, generation and attention.
