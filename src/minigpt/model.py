@@ -1,3 +1,4 @@
+import math
 import torch
 import torch.nn as nn # nn holds the building blocks for models
 import torch.nn.functional as F # holds the ready made functions such as softmax and loss
@@ -57,3 +58,123 @@ class BigramLanguageModel(nn.Module):
         #   5. torch.cat it onto idx along the time dimension
             idx = torch.cat((idx, next_id), dim=1)
         return idx
+
+
+# Creating an Attention Head
+# Attention Weights are the dial settings that decide how much each past token contributes
+# Attention Head is the entire mechanism that:
+# 1. Computes q, k, v
+# 2. Builds the score/weight table (with scaling)
+# 3. Masks it
+# 4. Applies softmax
+# 5. Blends v to produce the output vectors.
+class Head(nn.Module):
+    """One head of causal self-attention."""
+
+    def __init__(self, n_embd, head_size, context_length, dropout=0.1):
+        """
+        n_embd: size of each character's vector or number of embedding dimensions. Shape: [B, T, 128] default here
+        head_size: size of the query, key and value vectors this head produces
+        context_length: the longest input the head will ever see. Needs to know so it can build mask triangle right.
+        dropout: fraction of attention weights randomly switched off during training
+        """
+        # Switches on PyTorch machinery that:
+            # Finds every learnable weight inside it (so optimiser can update them)
+            # Moves them to a GPU when asked
+            # Switches dropout on and off with .train() and .eval()
+            # Saves and loads them in checkpoints
+        super().__init__()
+
+        # Each token starts with one base embedding vector (of 128 numbers), and 
+        # then three separate linear projections (nn.Linear) turn that one vector
+        # into a query, a key, and a value tailored for those three jobs.
+        # Produces 32 numbers for each, where each output is a weighted mix of all 128 inputs.
+        # Shape: [B, T, 32]
+
+        # The three layers start with different random weights and are trained independently.
+        # bias=False -> each layer is a pure weighted mix and this would add the same fixed amount to every character's query (or key)
+        self.query = nn.Linear(n_embd, head_size, bias=False) # What a token looks for from previous tokens.
+        self.key = nn.Linear(n_embd, head_size, bias=False) # What a token advertises or has to offer.
+        self.value = nn.Linear(n_embd, head_size, bias=False) # What the token passes on when used.
+
+        # Each grid above holds 128 x 32 = 4096 numbers, and there are three of them, so one head has 12,288 learnable parameters.
+        # Nearly 3 times as many as the bigram model (4356) - the transformer has so much more capacity.
+
+        # Outside, In.
+        # Makes a square grid filled with ones
+        # Keeps the ones on and below the diagonal and sets everything above it to zero.
+        # tensor([[1., 0., 0., 0.],
+        #         [1., 1., 0., 0.],
+        #         [1., 1., 1., 0.],
+        #         [1., 1., 1., 1.]])
+        # Use a buffer because this should be fixed.
+        # Parameters are learnable and the optimiser updates them, but buffers travel with the model and are never trained.
+        # Benefit 1: As a buffer it can move to the GPU and not error out.
+        # Benefit 2: Mask is not improved by AdamW later on/
+        self.register_buffer("tril", torch.tril(torch.ones(context_length, context_length)))
+
+        # Dropout randomly zeroes a fraction of the values passed through it only in training mode.
+        # The idea is to stop the model leaning too heavily on any one connection.
+        self.dropout = nn.Dropout(dropout)
+        self.head_size = head_size # store the head size because it's needed for the scaling step
+        self.last_weights = None # After each forward pass, put that pass's attention weights here so the attention viewer can read them
+
+    # Forward Pass time
+    def forward(self, x):
+        # x is the input: a batch of character vectors with shape [B, T, C]
+            # B is how many windows are in the batch
+            # T is how many characters each window holds
+            # C is how many numbers describe each character (128) 
+        B, T, C = x.shape
+
+        # Making the query, key and value for every character
+        # Each line sends the whole batch through one lens
+        # Turns each 128 number vector into a 32 number vector.
+        # Each character's query, key and value are computed purely from that character's own vector
+        # The mixing between characters, which is the whole point of attention only happens in the next three steps.
+        q = self.query(x)
+        k = self.key(x)
+        v = self.value(x)
+
+        # --------------------
+        # We want raw scores for each token. For each token, we want
+        # to know how well it's query (what's its looking for) matches
+        # another token's key. So we do the dot product (matrix multiplication)
+        # of it's query and the key of the other token. 
+        # We do this for each token against each other token.
+
+        # 1. k.transpose(-2, -1) swaps the last two dimensions of the keys, turning [2,8,32] into [2,32,8]
+        # 2. @ does matrix multiplication for each window separately
+            # [8, 32] @ [32, 8] -> [8, 8]
+            # (inner 32s match and disappear.)
+        # 3. Divide everything by 32 to keep the scores in softmax's sensitive range
+        scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_size)
+
+        # 4. This step masks the future because without it every score accounts for future tokens
+        # tril is a grid of 1s and 0s with 1s on and below the diagonal. 1 means 'you can look here' and 0 means 'this is the future, hidden.'
+        # :T only looks at the characters in this window (8x8 window here)
+        # == 0 finds the hidden spots and blanks them out
+        # After masking:
+        # [[-0.40,  -inf,  -inf,  -inf],
+        #  [ 0.36,  0.33,  -inf,  -inf],
+        #  [-0.18, -0.37, -0.24,  -inf],
+        #  [-0.18,  0.36, -0.47, -0.38]]
+        scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+
+        # 5. Softmax turns each row of scores into weights that are positive and add up to 1
+        # dim=-1 is crucial -> Normalises across each row.
+        # Each row is one token's opinion of all the character it can see.
+        # [[1.00, 0.00, 0.00, 0.00],
+        #  [0.51, 0.49, 0.00, 0.00],
+        #  [0.36, 0.30, 0.34, 0.00],
+        #  [0.23, 0.40, 0.18, 0.19]]
+        # row sums: [1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00]
+
+        # Importantly, training is what pulls the weights aparts and what makes some tokens matter much more than others
+        weights = F.softmax(scores, dim=-1)
+        self.last_weights = weights.detach()
+
+        weights = self.dropout(weights)
+        out = weights @ v
+        return out
+

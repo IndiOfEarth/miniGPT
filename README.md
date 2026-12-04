@@ -10,4 +10,4 @@ Trained on 892,315 characters.
 Validated on 111,539 characters.
 
 Final Validation Loss: 2.5036 (after 3000 steps)
-Parameters: 4536
+Parameters: 4356
