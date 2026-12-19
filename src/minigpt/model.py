@@ -147,7 +147,7 @@ class Head(nn.Module):
         # 2. @ does matrix multiplication for each window separately
             # [8, 32] @ [32, 8] -> [8, 8]
             # (inner 32s match and disappear.)
-        # 3. Divide everything by 32 to keep the scores in softmax's sensitive range
+        # 3. Divide everything by √32 to keep the scores in softmax's sensitive range
         scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_size)
 
         # 4. This step masks the future because without it every score accounts for future tokens
@@ -178,3 +178,72 @@ class Head(nn.Module):
         out = weights @ v
         return out
 
+
+# Implementing Multi Head Attention
+# - Calculate the size of each head
+# - Initialise the four heads using nn.ModuleList
+# - Create the output projection and dropout layer
+# - Run every head on the input, concatenate the results and project them
+
+# E.g. Class accepts an input of shape (4, 8, 128) and returns an output of shape (4, 8, 128)
+# Consider how you'd reject an embedding dimension that isn't divisble by the number of heads
+class MultiHeadAttention(nn.Module):
+    def __init__(self, n_embd, n_head, context_length, dropout=0.1):
+        super().__init__()
+
+        # Input validation
+        if n_head <= 0:
+            raise ValueError("Number of heads must be positive")
+        if n_embd % n_head != 0:
+            raise ValueError("Embedding dimension must be divisible by number of heads")
+
+
+        # Calculates the size of each head
+        head_size = n_embd // n_head
+        # Initialise the four heads using nn.ModuleList
+        self.heads = nn.ModuleList(
+            [Head(n_embd, head_size, context_length, dropout) for _ in range(n_head)]
+        )
+        # Learnable linear layer that maps n_embd input features
+        # to n_embd output features, mixing information across attention heads.
+        self.proj = nn.Linear(n_embd, n_embd) 
+        self.dropout = nn.Dropout(dropout)
+
+    # Forward pass
+    def forward(self, x):
+        # Passes x through each attention head independently.
+        # Concatenates their outputs along the last dimension (feature dimension).
+        out = torch.cat([h(x) for h in self.heads], dim=-1)
+        # self.proj(out) - mixes information from the combined attention heads using a learnable linear transformation
+        # self.dropout - randomly zeros some features during training to reduce overfitting
+        return self.dropout(self.proj(out))
+
+
+# Building a Feed Forward Network
+# Feed-forward network processes each token independently,
+# using the same learnable network for every token.
+class FeedForward(nn.Module):
+    def __init__(self, n_embd, ffn_width, dropout=0.1):
+        super().__init__()
+        # 1. Create a sequential network
+        # Use an nn.Sequential() - a PyTorch container that executes layers in order, 
+        # passing the output of one layer into the next.
+
+        # 1. nn.Linear - expand the embedding
+        # 2. nn.GELU - introduce non-linearity
+        # 3. nn.Linear - restore the embedding dimensions
+        # 4. nn.Dropout - regularisation
+
+        self.net = nn.Sequential(
+            nn.Linear(n_embd, ffn_width),
+            nn.GELU(),
+            nn.Linear(ffn_width, n_embd),
+            nn.Dropout(dropout)
+        )
+
+    def forward(self, x):
+        # Pass x through the network
+        return self.net(x)
+
+
+# Transfomer Block - TBD

@@ -1,6 +1,6 @@
 import torch
 import math
-from minigpt.model import BigramLanguageModel, Head
+from minigpt.model import BigramLanguageModel, Head, MultiHeadAttention
 
 def test_forward_shapes():
     # Arrange: a model for a 66-token vocab, and a batch of 4 windows x 8 characters
@@ -81,7 +81,7 @@ def test_sum_of_weights():
     weights = head.last_weights # [2, 8, 8]
     row_sums = weights.sum(dim=-1) # [2, 8]
 
-    # Assert - torch.allclose instead of ==, because computers store decimals slightly imprecisely.
+    # Assert - torch.allclose instead of ==, because computers store decimals slightly
     assert torch.allclose(row_sums, torch.ones(2, 8))
 
 def test_future_weights_are_zero():
@@ -117,3 +117,14 @@ def test_changing_suffix_does_not_change_earlier_outputs():
     # Assert
     assert torch.allclose(out1[:, :5], out2[:, :5])       # past unaffected
     assert not torch.allclose(out1[:, 5:], out2[:, 5:])   # the change was real
+
+
+# MultiHeadAttention class tests
+def test_invalid_head_count():
+    # Successful test expects value error
+    with pytest.raises(ValueError):
+        MultiHeadAttention(128, 0, 8)
+
+def test_invalid_embedding_dimension():
+    with pytest.raises(ValueError):
+        MultiHeadAttention(128, 3, 8)
