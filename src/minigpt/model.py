@@ -246,4 +246,58 @@ class FeedForward(nn.Module):
         return self.net(x)
 
 
-# Transfomer Block - TBD
+# Transfomer Block
+# Four key parts (not in this order)
+# 1. Multi Head attention
+# 2. Feed-forward computation
+# 3. Residual connections
+# 4. Layer normalisation
+class Block(nn.Module):
+    def __init__(self, n_embd, n_head, ffn_width, context_length, dropout=0.1):
+        super().__init__()
+        self.ln1 = nn.LayerNorm(n_embd) # First LayerNorm
+        self.attn = MultiHeadAttention(n_embd, n_head, context_length, dropout) # MultiHeadAttention
+        self.ln2 = nn.LayerNorm(n_embd) # Second LayerNorm
+        self.ffwd = FeedForward(n_embd, ffn_width, dropout) # FeedForward
+
+
+
+    def forward(self, x):
+        # 1. Normalise x
+        # 2. Pass the normalised embedding through multi-head attention.
+        # 3. Add the result to the original x
+        x = x + self.attn(self.ln1(x))
+
+        # 4. Normalise the updated x
+        # 5. Pass it through the feed-forward network
+        # 6. Add that result to the updated x
+        x = x + self.ffwd(self.ln2(x))
+        return x
+
+
+# The TinyGPT class
+class TinyGPT(nn.Module):
+    def __init__(self, 
+                 vocab_size, 
+                 context_length=128,
+                 n_embd=128, 
+                 n_head=4, 
+                 n_layer=2, 
+                 ffn_width=512,
+                 dropout=0.1):
+        super().__init__()
+        self.context_length = context_length
+        self.token_embedding = nn.Embedding(vocab_size, n_embd) # Embedding table representing each token as a vector of learnable numbers.
+        self.position_embedding = nn.Embedding(context_length, n_embd) # Another embedding table that represents positions rather than characters.
+        # Building the transformer block process - where the model's computation happens
+        # Passes through attention heads and feed forward networks - it can encode information about preceding characters.
+        self.blocks = nn.Sequential(
+            *[Block(n_embd, n_head, ffn_width, context_length, dropout) for _ in range(n_layer)]
+        )
+        self.ln_f = nn.LayerNorm(n_embd) # Final LayerNorm - normalise the represetnations, preparing for prediction
+
+        # Language modelling head that makes predictions - the bridge between model's internal represetnation and its predictions
+        # Vocab contains 66 possible characters so this uses a linear layer to convert those 128 features into 66 scores.
+        self.lm_head = nn.Linear(n_embd, vocab_size) 
+        self.apply(self._init_weights)
+
